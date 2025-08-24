@@ -38,7 +38,10 @@ export const calendarEvents = pgTable("calendar_events", {
   title: text("title").notNull(),
   amount: decimal("amount", { precision: 12, scale: 2 }),
   date: timestamp("date").notNull(),
+  dueDate: timestamp("due_date"),
   category: text("category").notNull(), // payment, income, reminder
+  source: text("source").notNull().default("manual"), // manual, icloud, csv
+  icloudId: text("icloud_id"), // for iCloud sync
   icon: text("icon").notNull(),
   color: text("color").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
@@ -50,6 +53,29 @@ export const payPeriods = pgTable("pay_periods", {
   frequency: text("frequency").notNull(), // weekly, bi-weekly, monthly
   amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
   nextPayDate: timestamp("next_pay_date").notNull(),
+  source: text("source").notNull().default("manual"), // manual, csv, icloud
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const expenses = pgTable("expenses", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  description: text("description").notNull(),
+  amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+  dueDate: timestamp("due_date").notNull(),
+  paymentSource: text("payment_source").notNull(), // account name or type
+  category: text("category").notNull(),
+  source: text("source").notNull().default("csv"), // csv, manual
+  isPaid: boolean("is_paid").default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const icloudConfig = pgTable("icloud_config", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  calendarId: text("calendar_id"),
+  lastSync: timestamp("last_sync"),
+  syncEnabled: boolean("sync_enabled").default(false),
   createdAt: timestamp("created_at").defaultNow(),
 });
 
@@ -70,6 +96,8 @@ export const insertTransactionSchema = createInsertSchema(transactions).omit({ i
 export const insertCalendarEventSchema = createInsertSchema(calendarEvents).omit({ id: true, createdAt: true });
 export const insertPayPeriodSchema = createInsertSchema(payPeriods).omit({ id: true, createdAt: true });
 export const insertNoteSchema = createInsertSchema(notes).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertExpenseSchema = createInsertSchema(expenses).omit({ id: true, createdAt: true });
+export const insertIcloudConfigSchema = createInsertSchema(icloudConfig).omit({ id: true, createdAt: true });
 
 // Types
 export type User = typeof users.$inferSelect;
@@ -84,3 +112,7 @@ export type PayPeriod = typeof payPeriods.$inferSelect;
 export type InsertPayPeriod = z.infer<typeof insertPayPeriodSchema>;
 export type Note = typeof notes.$inferSelect;
 export type InsertNote = z.infer<typeof insertNoteSchema>;
+export type Expense = typeof expenses.$inferSelect;
+export type InsertExpense = z.infer<typeof insertExpenseSchema>;
+export type IcloudConfig = typeof icloudConfig.$inferSelect;
+export type InsertIcloudConfig = z.infer<typeof insertIcloudConfigSchema>;

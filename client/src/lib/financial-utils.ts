@@ -1,4 +1,4 @@
-import { Account, CalendarEvent } from "@shared/schema";
+import { Account, CalendarEvent, Expense, PayPeriod } from "@shared/schema";
 import { addDays, isAfter, isBefore } from "date-fns";
 
 export interface QuickStats {
@@ -9,51 +9,80 @@ export interface QuickStats {
   netProjection: number;
 }
 
-export function calculateQuickStats(accounts: Account[], events: CalendarEvent[]): QuickStats {
-  // Calculate current balance (sum of all non-credit card accounts minus credit card debt)
-  const currentBalance = accounts.reduce((sum, account) => {
-    if (account.type === "credit_card") {
-      return sum + parseFloat(account.balance); // Credit card balance is typically negative
-    }
-    return sum + parseFloat(account.balance);
-  }, 0);
+export function calculateQuickStats(
+  accounts: Account[], 
+  events: CalendarEvent[], 
+  expenses: Expense[] = [], 
+  payPeriods: PayPeriod[] = [],
+  creditCardOffset: number = 0
+): QuickStats {
+  // Calculate current balance using user's specific formula:
+  // Current Balance = Total Checking + Total Savings - Total Credit Card Expense (with offset)
+  const checkingTotal = accounts
+    .filter(account => account.type === "checking")
+    .reduce((sum, account) => sum + parseFloat(account.balance), 0);
+  
+  const savingsTotal = accounts
+    .filter(account => account.type === "savings")
+    .reduce((sum, account) => sum + parseFloat(account.balance), 0);
+  
+  const creditCardTotal = accounts
+    .filter(account => account.type === "credit_card")
+    .reduce((sum, account) => sum + Math.abs(parseFloat(account.balance)), 0);
+  
+  const currentBalance = checkingTotal + savingsTotal - creditCardTotal - creditCardOffset;
 
-  // Calculate upcoming expenses (next 30 days)
-  const thirtyDaysFromNow = addDays(new Date(), 30);
-  const upcomingExpenses = events
-    .filter(event => {
-      const eventDate = new Date(event.date);
-      return event.category === "payment" && 
-             isAfter(eventDate, new Date()) && 
-             isBefore(eventDate, thirtyDaysFromNow);
-    })
-    .reduce((sum, event) => sum + (event.amount ? parseFloat(event.amount) : 0), 0);
-
-  // Find next paycheck
+  // Find next paycheck date to determine the window for upcoming expenses
   const nextPaycheckEvent = events
     .filter(event => {
       const eventDate = new Date(event.date);
       return event.category === "income" && isAfter(eventDate, new Date());
     })
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())[0];
+  
+  const nextPayPeriod = payPeriods
+    .filter(period => isAfter(new Date(period.nextPayDate), new Date()))
+    .sort((a, b) => new Date(a.nextPayDate).getTime() - new Date(b.nextPayDate).getTime())[0];
+  
+  const nextPayDate = nextPaycheckEvent 
+    ? new Date(nextPaycheckEvent.date) 
+    : nextPayPeriod 
+    ? new Date(nextPayPeriod.nextPayDate)
+    : addDays(new Date(), 14); // Default to 14 days if no pay period defined
 
-  const nextPaycheck = nextPaycheckEvent ? parseFloat(nextPaycheckEvent.amount || "0") : 4250; // Default paycheck
-  const daysToPaycheck = nextPaycheckEvent 
-    ? Math.ceil((new Date(nextPaycheckEvent.date).getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24))
-    : 8; // Default 8 days
-
-  // Calculate upcoming income (next 30 days)
-  const upcomingIncome = events
+  // Calculate upcoming expenses between today and next paycheck from CSV data
+  const upcomingExpensesFromCSV = expenses
+    .filter(expense => {
+      const dueDate = new Date(expense.dueDate);
+      return !expense.isPaid && 
+             isAfter(dueDate, new Date()) && 
+             isBefore(dueDate, nextPayDate);
+    })
+    .reduce((sum, expense) => sum + parseFloat(expense.amount), 0);
+  
+  // Also include calendar events marked as payments
+  const upcomingExpensesFromCalendar = events
     .filter(event => {
       const eventDate = new Date(event.date);
-      return event.category === "income" && 
+      return event.category === "payment" && 
              isAfter(eventDate, new Date()) && 
-             isBefore(eventDate, thirtyDaysFromNow);
+             isBefore(eventDate, nextPayDate);
     })
     .reduce((sum, event) => sum + (event.amount ? parseFloat(event.amount) : 0), 0);
+  
+  const upcomingExpenses = upcomingExpensesFromCSV + upcomingExpensesFromCalendar;
 
-  // Net projection = current balance + upcoming income - upcoming expenses
-  const netProjection = currentBalance + upcomingIncome - upcomingExpenses;
+  // Next paycheck should reference uploaded doc (payPeriods or calendar events)
+  const nextPaycheck = nextPaycheckEvent 
+    ? parseFloat(nextPaycheckEvent.amount || "0") 
+    : nextPayPeriod 
+    ? parseFloat(nextPayPeriod.amount)
+    : 4250; // Default if no data
+  
+  const daysToPaycheck = Math.ceil((nextPayDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
+
+  // Net Projection = Current balance - Upcoming expenses (per user's specification)
+  const netProjection = currentBalance - upcomingExpenses;
 
   return {
     currentBalance,

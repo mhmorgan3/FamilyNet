@@ -27,6 +27,8 @@ export default function ImportData() {
       });
       setSelectedFile(null);
       queryClient.invalidateQueries({ queryKey: ["/api/transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/expenses"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/pay-periods"] });
     },
     onError: () => {
       toast({
@@ -37,22 +39,45 @@ export default function ImportData() {
     },
   });
 
+  const [fileType, setFileType] = useState("");
+
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>, type: string) => {
     const file = event.target.files?.[0];
     if (file) {
       setSelectedFile(file);
+      setFileType(type);
     }
   };
 
   const handleUpload = () => {
-    if (!selectedFile) return;
+    if (!selectedFile || !fileType) return;
 
     const formData = new FormData();
     formData.append("file", selectedFile);
-    formData.append("type", "transactions");
+    formData.append("fileType", fileType);
     
     uploadMutation.mutate(formData);
   };
+
+  const syncIcloudMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest("POST", "/api/sync-icloud-calendar");
+    },
+    onSuccess: (data: any) => {
+      toast({
+        title: "iCloud Sync Complete",
+        description: data.message || "Calendar events synced successfully",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/calendar-events"] });
+    },
+    onError: () => {
+      toast({
+        title: "Sync Failed",
+        description: "Could not sync with iCloud Calendar",
+        variant: "destructive",
+      });
+    },
+  });
 
   return (
     <div className="flex flex-col h-full">
@@ -112,14 +137,14 @@ export default function ImportData() {
               <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center mx-auto mb-3">
                 <i className="fas fa-file-excel text-green-600 text-xl"></i>
               </div>
-              <h4 className="font-medium text-gray-900 mb-2">Budget Spreadsheet</h4>
+              <h4 className="font-medium text-gray-900 mb-2">Pay Period Data</h4>
               <p className="text-sm text-gray-500 mb-3">
-                Import budget templates from Excel
+                Import pay schedule from CSV/Excel
               </p>
               <input
                 type="file"
                 accept=".xlsx,.xls"
-                onChange={(e) => handleFileSelect(e, "budget")}
+                onChange={(e) => handleFileSelect(e, "payperiods")}
                 className="hidden"
                 id="budget-upload"
                 data-testid="budget-file-input"
@@ -141,8 +166,13 @@ export default function ImportData() {
               <p className="text-sm text-gray-500 mb-3">
                 Sync financial events from Calendar
               </p>
-              <Button variant="outline" data-testid="sync-calendar-button">
-                Sync Now
+              <Button 
+                variant="outline" 
+                data-testid="sync-calendar-button"
+                onClick={() => syncIcloudMutation.mutate()}
+                disabled={syncIcloudMutation.isPending}
+              >
+                {syncIcloudMutation.isPending ? "Syncing..." : "Sync Now"}
               </Button>
             </CardContent>
           </Card>

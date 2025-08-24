@@ -1,7 +1,7 @@
 import { Wallet, ArrowDown, Calendar, TrendingUp } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { useQuery } from "@tanstack/react-query";
-import { Account, CalendarEvent } from "@shared/schema";
+import { Account, CalendarEvent, Expense, PayPeriod } from "@shared/schema";
 import { calculateQuickStats } from "@/lib/financial-utils";
 
 export default function QuickStats() {
@@ -13,7 +13,21 @@ export default function QuickStats() {
     queryKey: ["/api/calendar-events"],
   });
 
-  const stats = calculateQuickStats(accounts || [], events || []);
+  const { data: expenses } = useQuery({
+    queryKey: ["/api/expenses"],
+  });
+
+  const { data: payPeriods } = useQuery({
+    queryKey: ["/api/pay-periods"],
+  });
+
+  const stats = calculateQuickStats(
+    (accounts as Account[]) || [], 
+    (events as CalendarEvent[]) || [], 
+    (expenses as Expense[]) || [], 
+    (payPeriods as PayPeriod[]) || [], 
+    0
+  );
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">

@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import multer from "multer";
 import { storage } from "./storage";
-import { insertAccountSchema, insertTransactionSchema, insertCalendarEventSchema, insertPayPeriodSchema, insertNoteSchema } from "@shared/schema";
+import { insertAccountSchema, insertTransactionSchema, insertCalendarEventSchema, insertPayPeriodSchema, insertNoteSchema, insertExpenseSchema, insertIcloudConfigSchema } from "@shared/schema";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -204,6 +204,129 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Expenses
+  app.get("/api/expenses", async (req, res) => {
+    try {
+      const expenses = await storage.getExpensesByUserId(mockUserId);
+      res.json(expenses);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch expenses" });
+    }
+  });
+
+  app.post("/api/expenses", async (req, res) => {
+    try {
+      const expenseData = insertExpenseSchema.parse({ ...req.body, userId: mockUserId });
+      const expense = await storage.createExpense(expenseData);
+      res.json(expense);
+    } catch (error) {
+      res.status(400).json({ message: "Invalid expense data" });
+    }
+  });
+
+  app.post("/api/expenses/bulk", async (req, res) => {
+    try {
+      const expensesData = req.body.map((e: any) => insertExpenseSchema.parse({ ...e, userId: mockUserId }));
+      const expenses = await storage.createBulkExpenses(expensesData);
+      res.json(expenses);
+    } catch (error) {
+      res.status(400).json({ message: "Invalid expense data" });
+    }
+  });
+
+  app.put("/api/expenses/:id", async (req, res) => {
+    try {
+      const expense = await storage.updateExpense(req.params.id, req.body);
+      if (!expense) {
+        return res.status(404).json({ message: "Expense not found" });
+      }
+      res.json(expense);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update expense" });
+    }
+  });
+
+  app.delete("/api/expenses/:id", async (req, res) => {
+    try {
+      const deleted = await storage.deleteExpense(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Expense not found" });
+      }
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to delete expense" });
+    }
+  });
+
+  // iCloud Config
+  app.get("/api/icloud-config", async (req, res) => {
+    try {
+      const config = await storage.getIcloudConfigByUserId(mockUserId);
+      res.json(config);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to fetch iCloud config" });
+    }
+  });
+
+  app.post("/api/icloud-config", async (req, res) => {
+    try {
+      const configData = insertIcloudConfigSchema.parse({ ...req.body, userId: mockUserId });
+      const config = await storage.createIcloudConfig(configData);
+      res.json(config);
+    } catch (error) {
+      res.status(400).json({ message: "Invalid iCloud config data" });
+    }
+  });
+
+  app.put("/api/icloud-config/:id", async (req, res) => {
+    try {
+      const config = await storage.updateIcloudConfig(req.params.id, req.body);
+      if (!config) {
+        return res.status(404).json({ message: "iCloud config not found" });
+      }
+      res.json(config);
+    } catch (error) {
+      res.status(500).json({ message: "Failed to update iCloud config" });
+    }
+  });
+
+  // iCloud Calendar Sync
+  app.post("/api/sync-icloud-calendar", async (req, res) => {
+    try {
+      // Mock iCloud calendar sync
+      const mockEvents = [
+        {
+          title: "Mortgage Payment",
+          amount: "2450.00",
+          date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          category: "payment",
+          source: "icloud",
+          icloudId: "event_1",
+          icon: "fas fa-home",
+          color: "#dc2626"
+        },
+        {
+          title: "Salary Deposit",
+          amount: "4250.00",
+          date: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+          category: "income",
+          source: "icloud",
+          icloudId: "event_2",
+          icon: "fas fa-dollar-sign",
+          color: "#16a34a"
+        }
+      ];
+
+      const events = await Promise.all(
+        mockEvents.map(event => storage.createCalendarEvent({ ...event, userId: mockUserId }))
+      );
+
+      res.json({ message: `Synced ${events.length} events from iCloud Calendar`, events });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to sync iCloud calendar" });
+    }
+  });
+
   // File upload endpoint
   app.post("/api/upload", upload.single("file"), async (req, res) => {
     try {
@@ -214,29 +337,84 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const fileContent = req.file.buffer.toString("utf-8");
       const transactions: any[] = [];
 
-      // Basic CSV parsing (for demo - in production, use proper CSV parser)
+      const expenses: any[] = [];
+      const payPeriods: any[] = [];
+
+      // Enhanced CSV parsing for different file types
       if (req.file.mimetype === "text/csv") {
         const lines = fileContent.split("\n").slice(1); // Skip header
+        const fileType = req.body.fileType || 'transactions';
+
         for (const line of lines) {
           if (line.trim()) {
-            const [date, description, amount, category, accountId] = line.split(",");
-            transactions.push({
-              accountId: accountId?.trim() || req.body.accountId,
-              amount: parseFloat(amount),
-              description: description?.trim(),
-              category: category?.trim() || "Other",
-              date: new Date(date?.trim()),
-              type: parseFloat(amount) >= 0 ? "income" : "expense",
-            });
+            const fields = line.split(",");
+            
+            if (fileType === 'expenses') {
+              // Expected format: description, amount, dueDate, paymentSource, category
+              const [description, amount, dueDate, paymentSource, category] = fields;
+              expenses.push({
+                userId: mockUserId,
+                description: description?.trim(),
+                amount: Math.abs(parseFloat(amount)), // Always positive for expenses
+                dueDate: new Date(dueDate?.trim()),
+                paymentSource: paymentSource?.trim() || "checking",
+                category: category?.trim() || "Other",
+                source: "csv",
+                isPaid: false
+              });
+            } else if (fileType === 'payperiods') {
+              // Expected format: frequency, amount, nextPayDate
+              const [frequency, amount, nextPayDate] = fields;
+              payPeriods.push({
+                userId: mockUserId,
+                frequency: frequency?.trim(),
+                amount: parseFloat(amount),
+                nextPayDate: new Date(nextPayDate?.trim()),
+                source: "csv"
+              });
+            } else {
+              // Default to transactions
+              const [date, description, amount, category, accountId] = fields;
+              transactions.push({
+                accountId: accountId?.trim() || req.body.accountId,
+                amount: parseFloat(amount),
+                description: description?.trim(),
+                category: category?.trim() || "Other",
+                date: new Date(date?.trim()),
+                type: parseFloat(amount) >= 0 ? "income" : "expense",
+              });
+            }
           }
         }
       }
 
+      let importCount = 0;
+      const results: any = {};
+
       if (transactions.length > 0) {
         await storage.createBulkTransactions(transactions);
+        importCount += transactions.length;
+        results.transactions = transactions.length;
       }
 
-      res.json({ message: `Imported ${transactions.length} transactions` });
+      if (expenses.length > 0) {
+        await storage.createBulkExpenses(expenses);
+        importCount += expenses.length;
+        results.expenses = expenses.length;
+      }
+
+      if (payPeriods.length > 0) {
+        for (const payPeriod of payPeriods) {
+          await storage.createPayPeriod(payPeriod);
+        }
+        importCount += payPeriods.length;
+        results.payPeriods = payPeriods.length;
+      }
+
+      res.json({ 
+        message: `Imported ${importCount} items`, 
+        details: results
+      });
     } catch (error) {
       res.status(500).json({ message: "Failed to process file" });
     }

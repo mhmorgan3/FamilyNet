@@ -6,6 +6,8 @@ import PaymentSources from "@/components/payment-sources";
 import ExpenseAnalytics from "@/components/expense-analytics";
 import BalanceProjection from "@/components/balance-projection";
 import DataImport from "@/components/data-import";
+import ExpenseTracker from "@/components/expense-tracker";
+import FileBrowser from "@/components/file-browser";
 import { useQuery } from "@tanstack/react-query";
 
 export default function Dashboard() {
@@ -35,7 +37,16 @@ export default function Dashboard() {
             </p>
           </div>
           <div className="flex items-center space-x-4">
-            <Button className="bg-primary text-white hover:bg-blue-700" data-testid="sync-icloud-button">
+            <Button 
+              className="bg-primary text-white hover:bg-blue-700" 
+              data-testid="sync-icloud-button"
+              onClick={() => {
+                fetch('/api/sync-icloud-calendar', { method: 'POST' })
+                  .then(response => response.json())
+                  .then(() => window.location.reload())
+                  .catch(error => console.error('Sync failed:', error));
+              }}
+            >
               <RefreshCw className="mr-2 h-4 w-4" />
               Sync iCloud
             </Button>
@@ -62,15 +73,15 @@ export default function Dashboard() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          {/* Expense Analytics */}
-          <ExpenseAnalytics />
+          {/* Expense Tracking */}
+          <ExpenseTracker />
 
           {/* Balance Projection */}
           <BalanceProjection />
         </div>
 
         {/* Data Import */}
-        <DataImport />
+        <FileBrowser />
 
         {/* Recent Notes */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
@@ -83,7 +94,7 @@ export default function Dashboard() {
           </div>
 
           <div className="space-y-4">
-            {notes && notes.length > 0 ? (
+            {notes && Array.isArray(notes) && notes.length > 0 ? (
               notes.slice(0, 3).map((note: any) => (
                 <div
                   key={note.id}

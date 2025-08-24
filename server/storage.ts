@@ -1,4 +1,4 @@
-import { type User, type InsertUser, type Account, type InsertAccount, type Transaction, type InsertTransaction, type CalendarEvent, type InsertCalendarEvent, type PayPeriod, type InsertPayPeriod, type Note, type InsertNote } from "@shared/schema";
+import { type User, type InsertUser, type Account, type InsertAccount, type Transaction, type InsertTransaction, type CalendarEvent, type InsertCalendarEvent, type PayPeriod, type InsertPayPeriod, type Note, type InsertNote, type Expense, type InsertExpense, type IcloudConfig, type InsertIcloudConfig } from "@shared/schema";
 import { randomUUID } from "crypto";
 
 export interface IStorage {
@@ -35,6 +35,18 @@ export interface IStorage {
   createNote(note: InsertNote): Promise<Note>;
   updateNote(id: string, updates: Partial<Note>): Promise<Note | undefined>;
   deleteNote(id: string): Promise<boolean>;
+
+  // Expenses
+  getExpensesByUserId(userId: string): Promise<Expense[]>;
+  createExpense(expense: InsertExpense): Promise<Expense>;
+  createBulkExpenses(expenses: InsertExpense[]): Promise<Expense[]>;
+  updateExpense(id: string, updates: Partial<Expense>): Promise<Expense | undefined>;
+  deleteExpense(id: string): Promise<boolean>;
+
+  // iCloud Config
+  getIcloudConfigByUserId(userId: string): Promise<IcloudConfig | undefined>;
+  createIcloudConfig(config: InsertIcloudConfig): Promise<IcloudConfig>;
+  updateIcloudConfig(id: string, updates: Partial<IcloudConfig>): Promise<IcloudConfig | undefined>;
 }
 
 export class MemStorage implements IStorage {
@@ -44,6 +56,8 @@ export class MemStorage implements IStorage {
   private calendarEvents: Map<string, CalendarEvent>;
   private payPeriods: Map<string, PayPeriod>;
   private notes: Map<string, Note>;
+  private expenses: Map<string, Expense>;
+  private icloudConfigs: Map<string, IcloudConfig>;
 
   constructor() {
     this.users = new Map();
@@ -52,6 +66,148 @@ export class MemStorage implements IStorage {
     this.calendarEvents = new Map();
     this.payPeriods = new Map();
     this.notes = new Map();
+    this.expenses = new Map();
+    this.icloudConfigs = new Map();
+    
+    // Add sample data for demonstration
+    this.initializeSampleData();
+  }
+  
+  private initializeSampleData() {
+    const mockUserId = "mock-user-id";
+    
+    // Sample accounts
+    const sampleAccounts = [
+      {
+        id: "account-1",
+        userId: mockUserId,
+        name: "Main Checking",
+        type: "checking",
+        accountNumber: "1234567890",
+        balance: "8450.75",
+        icon: "fas fa-university",
+        color: "#3b82f6",
+        createdAt: new Date()
+      },
+      {
+        id: "account-2",
+        userId: mockUserId,
+        name: "Emergency Savings",
+        type: "savings",
+        accountNumber: "0987654321",
+        balance: "12750.00",
+        icon: "fas fa-piggy-bank",
+        color: "#10b981",
+        createdAt: new Date()
+      },
+      {
+        id: "account-3",
+        userId: mockUserId,
+        name: "Chase Credit Card",
+        type: "credit_card",
+        accountNumber: "5555123456789",
+        balance: "-2340.50",
+        icon: "fas fa-credit-card",
+        color: "#dc2626",
+        createdAt: new Date()
+      }
+    ];
+    
+    sampleAccounts.forEach(account => {
+      this.accounts.set(account.id, account as Account);
+    });
+    
+    // Sample expenses
+    const sampleExpenses = [
+      {
+        id: "expense-1",
+        userId: mockUserId,
+        description: "Mortgage Payment",
+        amount: "2450.00",
+        dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days from now
+        paymentSource: "checking",
+        category: "Housing",
+        source: "csv",
+        isPaid: false,
+        createdAt: new Date()
+      },
+      {
+        id: "expense-2",
+        userId: mockUserId,
+        description: "Electric Bill",
+        amount: "165.75",
+        dueDate: new Date(Date.now() + 5 * 24 * 60 * 60 * 1000), // 5 days from now
+        paymentSource: "checking",
+        category: "Utilities",
+        source: "csv",
+        isPaid: false,
+        createdAt: new Date()
+      },
+      {
+        id: "expense-3",
+        userId: mockUserId,
+        description: "Car Payment",
+        amount: "485.00",
+        dueDate: new Date(Date.now() + 12 * 24 * 60 * 60 * 1000), // 12 days from now
+        paymentSource: "checking",
+        category: "Transportation",
+        source: "csv",
+        isPaid: false,
+        createdAt: new Date()
+      }
+    ];
+    
+    sampleExpenses.forEach(expense => {
+      this.expenses.set(expense.id, expense as Expense);
+    });
+    
+    // Sample pay period
+    const samplePayPeriod = {
+      id: "payperiod-1",
+      userId: mockUserId,
+      frequency: "bi-weekly",
+      amount: "4250.00",
+      nextPayDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000), // 14 days from now
+      source: "manual",
+      createdAt: new Date()
+    };
+    
+    this.payPeriods.set(samplePayPeriod.id, samplePayPeriod as PayPeriod);
+    
+    // Sample calendar events
+    const sampleEvents = [
+      {
+        id: "event-1",
+        userId: mockUserId,
+        title: "Salary Deposit",
+        amount: "4250.00",
+        date: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+        dueDate: null,
+        category: "income",
+        source: "manual",
+        icloudId: null,
+        icon: "fas fa-dollar-sign",
+        color: "#16a34a",
+        createdAt: new Date()
+      }
+    ];
+    
+    sampleEvents.forEach(event => {
+      this.calendarEvents.set(event.id, event as CalendarEvent);
+    });
+    
+    // Sample note
+    const sampleNote = {
+      id: "note-1",
+      userId: mockUserId,
+      title: "Budget Review for March",
+      content: "Need to review monthly budget allocations. Consider increasing emergency fund contribution by $200/month. Also look into refinancing options for the mortgage.",
+      category: "Budgeting",
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    
+    this.notes.set(sampleNote.id, sampleNote as Note);
   }
 
   // Users
@@ -127,7 +283,15 @@ export class MemStorage implements IStorage {
 
   async createCalendarEvent(insertEvent: InsertCalendarEvent): Promise<CalendarEvent> {
     const id = randomUUID();
-    const event: CalendarEvent = { ...insertEvent, id, createdAt: new Date() };
+    const event: CalendarEvent = { 
+      ...insertEvent, 
+      id, 
+      createdAt: new Date(),
+      amount: insertEvent.amount || null,
+      dueDate: insertEvent.dueDate || null,
+      source: insertEvent.source || "manual",
+      icloudId: insertEvent.icloudId || null
+    };
     this.calendarEvents.set(id, event);
     return event;
   }
@@ -151,7 +315,12 @@ export class MemStorage implements IStorage {
 
   async createPayPeriod(insertPayPeriod: InsertPayPeriod): Promise<PayPeriod> {
     const id = randomUUID();
-    const payPeriod: PayPeriod = { ...insertPayPeriod, id, createdAt: new Date() };
+    const payPeriod: PayPeriod = { 
+      ...insertPayPeriod, 
+      id, 
+      createdAt: new Date(),
+      source: insertPayPeriod.source || "manual"
+    };
     this.payPeriods.set(id, payPeriod);
     return payPeriod;
   }
@@ -191,6 +360,79 @@ export class MemStorage implements IStorage {
 
   async deleteNote(id: string): Promise<boolean> {
     return this.notes.delete(id);
+  }
+
+  // Expenses
+  async getExpensesByUserId(userId: string): Promise<Expense[]> {
+    return Array.from(this.expenses.values()).filter(expense => expense.userId === userId);
+  }
+
+  async createExpense(insertExpense: InsertExpense): Promise<Expense> {
+    const id = randomUUID();
+    const expense: Expense = { 
+      ...insertExpense, 
+      id, 
+      createdAt: new Date(),
+      source: insertExpense.source || "csv",
+      isPaid: insertExpense.isPaid || false
+    };
+    this.expenses.set(id, expense);
+    return expense;
+  }
+
+  async createBulkExpenses(insertExpenses: InsertExpense[]): Promise<Expense[]> {
+    const expenses = insertExpenses.map(insertExpense => {
+      const id = randomUUID();
+      const expense: Expense = { 
+        ...insertExpense, 
+        id, 
+        createdAt: new Date(),
+        source: insertExpense.source || "csv",
+        isPaid: insertExpense.isPaid || false
+      };
+      this.expenses.set(id, expense);
+      return expense;
+    });
+    return expenses;
+  }
+
+  async updateExpense(id: string, updates: Partial<Expense>): Promise<Expense | undefined> {
+    const expense = this.expenses.get(id);
+    if (!expense) return undefined;
+    const updatedExpense = { ...expense, ...updates };
+    this.expenses.set(id, updatedExpense);
+    return updatedExpense;
+  }
+
+  async deleteExpense(id: string): Promise<boolean> {
+    return this.expenses.delete(id);
+  }
+
+  // iCloud Config
+  async getIcloudConfigByUserId(userId: string): Promise<IcloudConfig | undefined> {
+    return Array.from(this.icloudConfigs.values()).find(config => config.userId === userId);
+  }
+
+  async createIcloudConfig(insertConfig: InsertIcloudConfig): Promise<IcloudConfig> {
+    const id = randomUUID();
+    const config: IcloudConfig = { 
+      ...insertConfig, 
+      id, 
+      createdAt: new Date(),
+      calendarId: insertConfig.calendarId || null,
+      lastSync: insertConfig.lastSync || null,
+      syncEnabled: insertConfig.syncEnabled || false
+    };
+    this.icloudConfigs.set(id, config);
+    return config;
+  }
+
+  async updateIcloudConfig(id: string, updates: Partial<IcloudConfig>): Promise<IcloudConfig | undefined> {
+    const config = this.icloudConfigs.get(id);
+    if (!config) return undefined;
+    const updatedConfig = { ...config, ...updates };
+    this.icloudConfigs.set(id, updatedConfig);
+    return updatedConfig;
   }
 }
 
