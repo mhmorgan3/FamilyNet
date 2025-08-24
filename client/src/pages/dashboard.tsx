@@ -8,6 +8,7 @@ import BalanceProjection from "@/components/balance-projection";
 import DataImport from "@/components/data-import";
 import ExpenseTracker from "@/components/expense-tracker";
 import FileBrowser from "@/components/file-browser";
+import VariableExpenseTracker from "@/components/variable-expense-tracker";
 import { useQuery } from "@tanstack/react-query";
 
 export default function Dashboard() {
@@ -73,9 +74,14 @@ export default function Dashboard() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-          {/* Expense Tracking */}
+          {/* Upcoming Expenses */}
           <ExpenseTracker />
 
+          {/* Variable Expense Estimates */}
+          <VariableExpenseTracker />
+        </div>
+        
+        <div className="mb-8">
           {/* Balance Projection */}
           <BalanceProjection />
         </div>

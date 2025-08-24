@@ -7,6 +7,7 @@ export interface QuickStats {
   nextPaycheck: number;
   daysToPaycheck: number;
   netProjection: number;
+  variableExpenseEstimate: number;
 }
 
 export function calculateQuickStats(
@@ -71,6 +72,11 @@ export function calculateQuickStats(
     .reduce((sum, event) => sum + (event.amount ? parseFloat(event.amount) : 0), 0);
   
   const upcomingExpenses = upcomingExpensesFromCSV + upcomingExpensesFromCalendar;
+  
+  // Add variable expense estimates for the current period
+  const variableExpenseEstimate = expenses
+    .filter(expense => expense.source === 'estimated')
+    .reduce((sum, expense) => sum + parseFloat(expense.amount), 0);
 
   // Next paycheck should reference uploaded doc (payPeriods or calendar events)
   const nextPaycheck = nextPaycheckEvent 
@@ -81,8 +87,8 @@ export function calculateQuickStats(
   
   const daysToPaycheck = Math.ceil((nextPayDate.getTime() - new Date().getTime()) / (1000 * 60 * 60 * 24));
 
-  // Net Projection = Current balance - Upcoming expenses (per user's specification)
-  const netProjection = currentBalance - upcomingExpenses;
+  // Net Projection = Current balance - Upcoming expenses - Variable estimates (enhanced)
+  const netProjection = currentBalance - upcomingExpenses - (variableExpenseEstimate / 4); // Quarter of monthly estimate
 
   return {
     currentBalance,
@@ -90,6 +96,7 @@ export function calculateQuickStats(
     nextPaycheck,
     daysToPaycheck,
     netProjection,
+    variableExpenseEstimate,
   };
 }
 

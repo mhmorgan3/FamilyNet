@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import multer from "multer";
+import { randomUUID } from "crypto";
 import { storage } from "./storage";
 import { insertAccountSchema, insertTransactionSchema, insertCalendarEventSchema, insertPayPeriodSchema, insertNoteSchema, insertExpenseSchema, insertIcloudConfigSchema } from "@shared/schema";
 
@@ -327,7 +328,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // File upload endpoint
+  // File upload endpoint with variable expense analysis
   app.post("/api/upload", upload.single("file"), async (req, res) => {
     try {
       if (!req.file) {
@@ -335,55 +336,80 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const fileContent = req.file.buffer.toString("utf-8");
+      const fileType = req.body.fileType || 'transactions';
+      const lines = fileContent.split("\n").filter(line => line.trim());
+      
+      if (lines.length === 0) {
+        return res.status(400).json({ message: "Empty file" });
+      }
+      
+      const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+      const dataLines = lines.slice(1);
+      
       const transactions: any[] = [];
-
       const expenses: any[] = [];
       const payPeriods: any[] = [];
+      const variableExpenseEstimates = new Map();
 
-      // Enhanced CSV parsing for different file types
-      if (req.file.mimetype === "text/csv") {
-        const lines = fileContent.split("\n").slice(1); // Skip header
-        const fileType = req.body.fileType || 'transactions';
-
-        for (const line of lines) {
-          if (line.trim()) {
-            const fields = line.split(",");
+      for (const line of dataLines) {
+        if (line.trim()) {
+          const values = line.split(',').map(v => v.trim());
+          if (values.length < headers.length) continue;
+          
+          const rowData: any = {};
+          headers.forEach((header, index) => {
+            rowData[header] = values[index];
+          });
+          
+          if (fileType === 'transactions') {
+            // Process transaction data and analyze variable expenses
+            const category = categorizeTransaction(rowData.description || '', rowData.category || '');
+            const amount = Math.abs(parseFloat(rowData.amount || '0'));
             
-            if (fileType === 'expenses') {
-              // Expected format: description, amount, dueDate, paymentSource, category
-              const [description, amount, dueDate, paymentSource, category] = fields;
-              expenses.push({
-                userId: mockUserId,
-                description: description?.trim(),
-                amount: Math.abs(parseFloat(amount)), // Always positive for expenses
-                dueDate: new Date(dueDate?.trim()),
-                paymentSource: paymentSource?.trim() || "checking",
-                category: category?.trim() || "Other",
-                source: "csv",
-                isPaid: false
-              });
-            } else if (fileType === 'payperiods') {
-              // Expected format: frequency, amount, nextPayDate
-              const [frequency, amount, nextPayDate] = fields;
-              payPeriods.push({
-                userId: mockUserId,
-                frequency: frequency?.trim(),
-                amount: parseFloat(amount),
-                nextPayDate: new Date(nextPayDate?.trim()),
-                source: "csv"
-              });
-            } else {
-              // Default to transactions
-              const [date, description, amount, category, accountId] = fields;
-              transactions.push({
-                accountId: accountId?.trim() || req.body.accountId,
-                amount: parseFloat(amount),
-                description: description?.trim(),
-                category: category?.trim() || "Other",
-                date: new Date(date?.trim()),
-                type: parseFloat(amount) >= 0 ? "income" : "expense",
+            // Track variable expenses for estimation
+            if (isVariableExpense(category) && amount > 0) {
+              if (!variableExpenseEstimates.has(category)) {
+                variableExpenseEstimates.set(category, []);
+              }
+              variableExpenseEstimates.get(category).push({
+                amount,
+                date: new Date(rowData.date || Date.now()),
+                description: rowData.description
               });
             }
+            
+            // Save transaction
+            transactions.push({
+              accountId: rowData.accountid || 'account-1',
+              amount: parseFloat(rowData.amount || '0'),
+              description: rowData.description || 'Unknown',
+              category: category,
+              date: new Date(rowData.date || Date.now()),
+              type: parseFloat(rowData.amount || '0') >= 0 ? "income" : "expense",
+            });
+            
+          } else if (fileType === 'expenses') {
+            // Expected format: description, amount, dueDate, paymentSource, category
+            expenses.push({
+              userId: mockUserId,
+              description: rowData.description || 'Unknown Expense',
+              amount: Math.abs(parseFloat(rowData.amount || '0')).toString(),
+              dueDate: new Date(rowData.duedate || Date.now()),
+              paymentSource: rowData.paymentsource || 'checking',
+              category: rowData.category || 'Other',
+              source: 'csv',
+              isPaid: false
+            });
+            
+          } else if (fileType === 'payperiods') {
+            // Expected format: frequency, amount, nextPayDate
+            payPeriods.push({
+              userId: mockUserId,
+              frequency: rowData.frequency || 'bi-weekly',
+              amount: parseFloat(rowData.amount || '0').toString(),
+              nextPayDate: new Date(rowData.nextpaydate || Date.now()),
+              source: 'csv'
+            });
           }
         }
       }
@@ -391,18 +417,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let importCount = 0;
       const results: any = {};
 
+      // Save transactions
       if (transactions.length > 0) {
         await storage.createBulkTransactions(transactions);
         importCount += transactions.length;
         results.transactions = transactions.length;
       }
 
+      // Save expenses
       if (expenses.length > 0) {
         await storage.createBulkExpenses(expenses);
         importCount += expenses.length;
         results.expenses = expenses.length;
       }
 
+      // Save pay periods
       if (payPeriods.length > 0) {
         for (const payPeriod of payPeriods) {
           await storage.createPayPeriod(payPeriod);
@@ -411,14 +440,116 @@ export async function registerRoutes(app: Express): Promise<Server> {
         results.payPeriods = payPeriods.length;
       }
 
+      // Generate and save variable expense estimates
+      if (variableExpenseEstimates.size > 0) {
+        const estimates = calculateVariableExpenseEstimates(variableExpenseEstimates);
+        
+        for (const [category, estimate] of Array.from(estimates.entries())) {
+          const expenseData = {
+            userId: mockUserId,
+            description: `Estimated ${category} (Monthly Average)`,
+            amount: estimate.monthlyAverage.toString(),
+            dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            paymentSource: 'checking',
+            category: category,
+            source: 'estimated',
+            isPaid: false
+          };
+          
+          await storage.createExpense(expenseData);
+        }
+        
+        results.variableEstimates = estimates.size;
+        results.estimateDetails = Object.fromEntries(estimates);
+      }
+
       res.json({ 
-        message: `Imported ${importCount} items`, 
+        message: `Processed ${importCount} items` + (results.variableEstimates ? ` and generated ${results.variableEstimates} variable expense estimates` : ''),
         details: results
       });
     } catch (error) {
+      console.error("Upload error:", error);
       res.status(500).json({ message: "Failed to process file" });
     }
   });
+
+  // Helper function to categorize transactions
+  function categorizeTransaction(description: string, existingCategory?: string): string {
+    if (existingCategory && existingCategory.toLowerCase() !== 'other') {
+      return existingCategory;
+    }
+    
+    const desc = description.toLowerCase();
+    
+    // Utilities
+    if (desc.includes('electric') || desc.includes('power') || desc.includes('pge') || desc.includes('edison')) return 'Utilities - Electric';
+    if (desc.includes('water') || desc.includes('sewer') || desc.includes('utility')) return 'Utilities - Water';
+    if (desc.includes('gas') || desc.includes('natural gas')) return 'Utilities - Gas';
+    if (desc.includes('internet') || desc.includes('cable') || desc.includes('comcast') || desc.includes('att')) return 'Utilities - Internet';
+    if (desc.includes('phone') || desc.includes('mobile') || desc.includes('verizon') || desc.includes('tmobile')) return 'Utilities - Phone';
+    
+    // Food & Groceries
+    if (desc.includes('grocery') || desc.includes('safeway') || desc.includes('kroger') || desc.includes('walmart') || desc.includes('target') || desc.includes('costco')) return 'Food - Groceries';
+    if (desc.includes('restaurant') || desc.includes('food') || desc.includes('coffee') || desc.includes('starbucks') || desc.includes('mcdonalds')) return 'Food - Dining';
+    
+    // Transportation
+    if (desc.includes('gas') && (desc.includes('station') || desc.includes('chevron') || desc.includes('shell') || desc.includes('exxon'))) return 'Transportation - Fuel';
+    if (desc.includes('parking') || desc.includes('toll') || desc.includes('uber') || desc.includes('lyft')) return 'Transportation - Other';
+    
+    // Entertainment
+    if (desc.includes('netflix') || desc.includes('spotify') || desc.includes('amazon prime') || desc.includes('subscription')) return 'Entertainment - Subscriptions';
+    if (desc.includes('movie') || desc.includes('entertainment') || desc.includes('game')) return 'Entertainment - Other';
+    
+    return existingCategory || 'Other';
+  }
+
+  // Helper function to identify variable expenses
+  function isVariableExpense(category: string): boolean {
+    const variableCategories = [
+      'Utilities - Electric',
+      'Utilities - Water', 
+      'Utilities - Gas',
+      'Food - Groceries',
+      'Food - Dining',
+      'Transportation - Fuel',
+      'Entertainment - Subscriptions'
+    ];
+    
+    return variableCategories.includes(category);
+  }
+
+  // Helper function to calculate expense estimates
+  function calculateVariableExpenseEstimates(expenseMap: Map<string, any[]>): Map<string, any> {
+    const estimates = new Map();
+    
+    for (const [category, transactions] of Array.from(expenseMap.entries())) {
+      if (transactions.length === 0) continue;
+      
+      const amounts = transactions.map((t: any) => t.amount);
+      const total = amounts.reduce((sum: number, amt: number) => sum + amt, 0);
+      const average = total / amounts.length;
+      
+      // Calculate monthly estimate based on transaction frequency
+      const dateRange = Math.max(
+        ...transactions.map((t: any) => t.date.getTime())
+      ) - Math.min(
+        ...transactions.map((t: any) => t.date.getTime())
+      );
+      
+      const daysSpan = dateRange / (1000 * 60 * 60 * 24) || 30;
+      const monthlyAverage = (total / daysSpan) * 30;
+      
+      estimates.set(category, {
+        transactionCount: transactions.length,
+        total,
+        average,
+        monthlyAverage: Math.round(monthlyAverage * 100) / 100,
+        dateRange: Math.round(daysSpan)
+      });
+    }
+    
+    return estimates;
+  }
 
   const httpServer = createServer(app);
   return httpServer;
